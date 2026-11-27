@@ -2,6 +2,10 @@
 
 A **2D dungeon crawler** built in **Lua** for the **TIC-80 fantasy console**, focused on clean modular design, deterministic gameplay, and classic RPG mechanics.
 
+**[Play it in the browser](https://luangrezende.github.io/dungeon-scape-lua/)**
+
+![Dungeon Scape gameplay](docs/screenshot.png)
+
 ---
 
 ## Overview
@@ -55,7 +59,7 @@ src/
 
 ## How to Play
 
-1. Open `Dungeon Scape Game.html` in a web browser  
+1. [Play in the browser](https://luangrezende.github.io/dungeon-scape-lua/), or open `index.html` locally  
 2. Press **DOWN** to start  
 3. Use arrow keys to move  
 4. Collect keys to open doors  
