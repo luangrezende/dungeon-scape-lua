@@ -1,99 +1,53 @@
-# Dungeon Scape Game
+# Dungeon Scape
 
-A **2D dungeon crawler** built in **Lua** for the **TIC-80 fantasy console**, focused on clean modular design, deterministic gameplay, and classic RPG mechanics.
+A small dungeon crawler for the [TIC-80](https://tic80.com) fantasy console, written in Lua. I first made it in 2018 and came back to it later to fix the bugs and add more levels.
 
 **[Play it in the browser](https://luangrezende.github.io/dungeon-scape-lua/)**
 
-![Dungeon Scape gameplay](assets/screenshot.png)
+![Dungeon Scape, level 2](assets/screenshot.png)
 
----
+## How to play
 
-## Overview
+Grab the key, open the door and reach the exit at the top of the room. You have 3 hearts for the whole run. Getting caught or stepping on raised spikes costs one and restarts the level.
 
-Dungeon Scape Game is a small but structured dungeon crawler where the player navigates tile-based levels, collects keys, avoids enemies, and reaches the exit.
+| Key | Action |
+| --- | --- |
+| Arrows | Move |
+| Z or X | Swing the sword |
+| Down or Z | Start |
 
-The project was built to explore:
-- Modular game architecture in Lua
-- Entity-based design
-- Deterministic collision and movement systems
-- State-driven screen transitions
+A goblin goes down after 3 sword hits. Every hit knocks it back and stuns it for a moment.
 
-Rather than focusing on content volume, the emphasis is on **code organization, clarity, and system separation**.
+## Levels
 
----
+1. **The Cell**: one key, one door. The goblin wakes up when the door opens.
+2. **Spike Hall**: rows of spike traps that go up and down in waves.
+3. **Twin Goblins**: two goblins awake from the start, and blocks to run around.
+4. **Lights Out**: you only see a small circle around you. The goblin wakes up when you take the key.
 
-## Core Features
+The goblins find their way to you with a breadth-first search over the tile grid, so walls and doors don't confuse them.
 
-- **Modular Architecture**  
-  Clear separation between core utilities, entities, systems, and screens.
-
-- **Entity-Based Design**  
-  Player, enemies, and interactive objects implemented as independent entities.
-
-- **Tile-Based Collision System**  
-  Deterministic collision handling against map tiles and entities.
-
-- **Animation System**  
-  Sprite-based animations with explicit state control.
-
-- **Sound Effects**  
-  Audio feedback for interactions such as key collection and door activation.
-
-- **State Management**  
-  Screen transitions between intro and gameplay using explicit game states.
-
----
-
-## Project Structure
+## Files
 
 ```
-src/
-├── core/           # Core constants and shared utilities
-├── entity/         # Player, enemies, and interactive objects
-├── screen/         # Game screens (intro, gameplay)
-├── system/         # Core systems (movement, collision, rendering)
-└── main.lua        # Application entry point
+game.lua         the whole game (source of truth)
+game.tic         TIC-80 cartridge: code, sprites, map, sound
+index.html       browser build (TIC-80 0.60.3 HTML export)
+tools/build.py   packs game.lua into game.tic and index.html
+assets/          screenshot
 ```
 
----
+Level 1 comes from the map editor. Levels 2 to 4 are built in code at startup (`room`, `corridor`, `pillar`, `block` in `game.lua`), using the same wall tiles.
 
-## How to Play
+## Building
 
-1. [Play in the browser](https://luangrezende.github.io/dungeon-scape-lua/), or open `index.html` locally  
-2. Press **DOWN** to start  
-3. Use arrow keys to move  
-4. Collect keys to open doors  
-5. Avoid enemies or restart the level  
+Edit `game.lua`, then run:
 
----
+```
+python tools/build.py
+```
 
-## Technical Details
-
-- **Platform**: TIC-80 fantasy console  
-- **Language**: Lua  
-- **Resolution**: 240×136  
-- **Color Palette**: 16 colors  
-- **Graphics**: Pixel art sprites  
-- **Audio**: Built-in TIC-80 sound system  
-
----
-
-## Distribution Files
-
-- `game.tic` — TIC-80 cartridge containing the full game  
-- `Dungeon Scape Game.html` — Browser-playable export  
-- `src/` — Modular source code  
-
----
-
-## Scope and Intent
-
-This project is not intended as a full-scale RPG, but as:
-- A demonstration of **structured Lua game architecture**
-- A reference for **entity-based design in constrained environments**
-- A compact example of **classic 2D game systems**
-
----
+It replaces the code chunk inside `game.tic` and the cartridge embedded in `index.html`. The sprites, map and sounds are left as they are. To edit the art, open `game.tic` in TIC-80.
 
 ## License
 
