@@ -17,8 +17,8 @@ local MAX_HEARTS = 3
 local START_LEVEL = 1
 
 -- palette indexes (Sweetie 16)
-local C_DARK, C_PLUM, C_RED, C_GREY, C_GREEN, C_YELLOW, C_WHITE =
-  0, 1, 6, 10, 11, 14, 15
+local C_DARK, C_PLUM, C_RED, C_ORANGE, C_GREY, C_GREEN, C_YELLOW, C_WHITE =
+  0, 1, 6, 9, 10, 11, 14, 15
 
 -- facing order matches the sprite sheet: up, down, left, right
 local UP, DOWN, LEFT, RIGHT = 1, 2, 3, 4
@@ -136,12 +136,15 @@ local LEVELS = {
     end,
     exit = 20, player = { 40, 108 },
     keys = { { 64, 24 } }, doors = { { 96, 64 } },
-    goblins = { { 200, 104, wake = "door", speed = 0.6 } },
+    goblins = {
+      { 200, 104, wake = "door", speed = 0.6 },
+      { 168, 72, wake = "door", speed = 0.5 },
+    },
     spikes = concat(concat(spikeRow(4, 2, 8, 12), spikeRow(10, 2, 8, -12)),
       spikeRow(4, 14, 26, 10)),
   },
   {
-    name = "Twin Goblins", hint = "Two of them. Keep moving",
+    name = "Goblin Pack", hint = "Three of them. Use the sword",
     build = function(ox)
       room(ox, 0, 19); room(ox, 20, 29)
       corridor(ox, 18, 11); exitDoor(ox, 22)
@@ -152,6 +155,7 @@ local LEVELS = {
     goblins = {
       { 40, 28, wake = 90, speed = 0.55 },
       { 120, 108, wake = 90, speed = 0.55 },
+      { 100, 40, wake = 150, speed = 0.5 },
     },
   },
   {
@@ -163,9 +167,23 @@ local LEVELS = {
     end,
     exit = 4, player = { 28, 108 },
     keys = { { 216, 108 } }, doors = { { 112, 48 } },
-    goblins = { { 208, 32, wake = "key", speed = 0.65 } },
+    goblins = {
+      { 208, 32, wake = "key", speed = 0.65 },
+      { 80, 30, wake = 300, speed = 0.5 },
+    },
     spikes = { { 12, 11, 0 }, { 14, 11, 0 } },
     dark = true,
+  },
+  {
+    name = "The Goblin King", hint = "Dodge his charge, then strike",
+    build = function(ox)
+      room(ox, 0, 29); exitDoor(ox, 13)
+      pillar(ox, 6, 5); pillar(ox, 22, 5); pillar(ox, 6, 10); pillar(ox, 22, 10)
+    end,
+    exit = 13, player = { 120, 108 },
+    keys = {}, doors = {}, goblins = {},
+    boss = { 120, 56 },
+    minions = { { 32, 64 }, { 208, 64 } },
   },
 }
 
@@ -180,8 +198,8 @@ end
 local state       -- intro | banner | play | hurt | gameover | clear | won
 local stateTimer
 local levelIndex, level, ox
-local player, goblins, objects, spikes, effects
-local hearts, keysTaken, doorsOpened, doorsLeft, walkDirty
+local player, goblins, objects, spikes, effects, boss, shots
+local hearts, keysTaken, doorsOpened, doorsLeft, walkDirty, healed
 local levelFrames, runFrames, hurtReason
 local bestFrames
 
@@ -223,6 +241,22 @@ local function hitsWall(x, y)
   local b = body(x, y)
   return solidAt(b[1], b[3]) or solidAt(b[2], b[3])
       or solidAt(b[1], b[4]) or solidAt(b[2], b[4])
+end
+
+-- Same test for bodies wider than a tile: sample every 7px along the box.
+local function boxHitsWall(b)
+  local x = b[1]
+  while true do
+    local y = b[3]
+    while true do
+      if solidAt(x, y) then return true end
+      if y >= b[4] then break end
+      y = math.min(y + 7, b[4])
+    end
+    if x >= b[2] then break end
+    x = math.min(x + 7, b[2])
+  end
+  return false
 end
 
 local function sign(v)
@@ -374,6 +408,192 @@ local function newCharacter(x, y, facing, colorKey)
   return { x = x, y = y, facing = facing, frame = 1, colorKey = colorKey, keys = 0 }
 end
 
+local function newGoblin(x, y, wake, speed)
+  local e = newCharacter(x, y, DOWN, 14)
+  e.wake, e.speed, e.awake = wake, speed, false
+  e.hp, e.stun, e.pushX, e.pushY = GOBLIN_HP, 0, 0, 0
+  return e
+end
+
+local function faceTowards(e, dx, dy)
+  if math.abs(dx) > math.abs(dy) then
+    e.facing = dx > 0 and RIGHT or LEFT
+  elseif dy ~= 0 then
+    e.facing = dy > 0 and DOWN or UP
+  end
+end
+
+---------------------------------------------------------------- boss
+-- The Goblin King: a goblin drawn at twice the size. He cycles through
+-- walking, a ring of fireballs and a charge. His armor stops the sword
+-- unless he is casting or dazed, and he gets dazed (and harmless) when a
+-- charge ends in a wall. At half health he speeds up, shoots more and
+-- calls two goblins for help.
+
+local BOSS_HP = 12
+local BOSS_CYCLE = { "walk", "volley", "walk", "windup" }
+local Boss = {}
+
+function Boss.body(x, y) return rect4(x, y, -11, 10, -6, 14) end
+function Boss.hurtbox(x, y) return rect4(x, y, -9, 8, -4, 12) end
+
+function Boss.new(x, y)
+  return { x = x, y = y, facing = DOWN, frame = 1, hp = BOSS_HP, mode = "walk",
+    timer = 90, step = 1, invuln = 0, vx = 0, vy = 0, summoned = false }
+end
+
+function Boss.angry(b) return b.hp <= BOSS_HP // 2 end
+
+-- The sword only hurts him while he is dazed or busy casting fireballs.
+function Boss.open(b) return b.mode == "dazed" or b.mode == "volley" end
+
+function Boss.move(b, dx, dy)
+  if boxHitsWall(Boss.body(b.x + dx, b.y + dy)) then return false end
+  b.x, b.y = b.x + dx, b.y + dy
+  return true
+end
+
+function Boss.nextMove(b)
+  b.step = b.step % #BOSS_CYCLE + 1
+  b.mode = BOSS_CYCLE[b.step]
+  if b.mode == "walk" then
+    b.timer = Boss.angry(b) and 70 or 110
+  elseif b.mode == "volley" then
+    b.timer = 40
+  else
+    b.timer = Boss.angry(b) and 35 or 45
+  end
+end
+
+function Boss.fire(b, angle, speed)
+  shots[#shots + 1] = { x = b.x, y = b.y + 2,
+    vx = math.cos(angle) * speed, vy = math.sin(angle) * speed }
+end
+
+function Boss.volley(b)
+  local n = Boss.angry(b) and 12 or 8
+  local turn = (b.step // 2) % 2 * math.pi / n
+  for i = 1, n do Boss.fire(b, i * 2 * math.pi / n + turn, 1.1) end
+  if Boss.angry(b) then
+    local aim = math.atan(player.y - b.y, player.x - b.x)
+    for _, a in ipairs({ -0.3, 0, 0.3 }) do Boss.fire(b, aim + a, 1.6) end
+  end
+  sfx(SFX_DOOR, 20, 12, 1, 8, 3)
+end
+
+function Boss.update(b)
+  if b.invuln > 0 then b.invuln = b.invuln - 1 end
+  b.timer = b.timer - 1
+  local dx, dy = player.x - b.x, player.y - b.y
+
+  if b.mode == "walk" then
+    local speed = Boss.angry(b) and 0.6 or 0.45
+    local moved = false
+    if math.abs(dy) > 1 and Boss.move(b, 0, sign(dy) * speed) then moved = true end
+    if math.abs(dx) > 1 and Boss.move(b, sign(dx) * speed, 0) then moved = true end
+    faceTowards(b, dx, dy)
+    if moved then animate(b) end
+    if b.timer <= 0 then Boss.nextMove(b) end
+
+  elseif b.mode == "volley" then
+    if b.timer == 15 then Boss.volley(b) end
+    if b.timer <= 0 then Boss.nextMove(b) end
+
+  elseif b.mode == "windup" then
+    faceTowards(b, dx, dy)
+    if b.timer <= 0 then
+      local len = math.max(1, math.sqrt(dx * dx + dy * dy))
+      b.vx, b.vy = dx / len, dy / len
+      b.mode, b.timer = "charge", 80
+    end
+
+  elseif b.mode == "charge" then
+    -- he speeds up over the first frames, which leaves a moment to step
+    -- aside; small sub-steps so he can't skip through a wall
+    local top = Boss.angry(b) and 3 or 2.5
+    local speed = math.min(top, 0.6 + (80 - b.timer) * 0.1)
+    local mx, my = b.vx * speed, b.vy * speed
+    local steps = math.ceil(math.max(math.abs(mx), math.abs(my)))
+    local wall = false
+    for _ = 1, steps do
+      local okX = Boss.move(b, mx / steps, 0)
+      local okY = Boss.move(b, 0, my / steps)
+      if (not okX and math.abs(b.vx) >= math.abs(b.vy))
+          or (not okY and math.abs(b.vy) > math.abs(b.vx)) then
+        wall = true
+        break
+      end
+    end
+    animate(b)
+    if wall then
+      sfx(SFX_DOOR, 12, 20, 1, 8, 0)
+      b.mode, b.timer = "dazed", Boss.angry(b) and 60 or 80
+    elseif b.timer <= 0 then
+      Boss.nextMove(b)
+    end
+
+  elseif b.mode == "dazed" then
+    if b.timer <= 0 then Boss.nextMove(b) end
+  end
+
+  if Boss.angry(b) and not b.summoned then
+    b.summoned = true
+    for _, m in ipairs(level.minions or {}) do
+      local g = newGoblin(m[1], m[2], 0, 0.55)
+      g.awake = true
+      goblins[#goblins + 1] = g
+      effects[#effects + 1] = { x = m[1], y = m[2], t = 0 }
+    end
+  end
+end
+
+function Boss.hit(b)
+  b.hp = b.hp - 1
+  b.invuln = 20
+  local s = STEPS[player.facing]
+  for _ = 1, 4 do Boss.move(b, s[1], s[2]) end
+  if b.hp > 0 then
+    sfx(SFX_KEY, 18, 8, 1, 8, 3)
+    return
+  end
+  -- defeated: big poof, and his goblins run away
+  for i = 0, 5 do
+    effects[#effects + 1] = { x = b.x + (i % 3 - 1) * 10, y = b.y + (i // 3) * 10 - 4, t = -i * 4 }
+  end
+  for _, g in ipairs(goblins) do
+    effects[#effects + 1] = { x = g.x, y = g.y, t = 0 }
+  end
+  goblins, shots, boss = {}, {}, nil
+  sfx(SFX_DOOR, 24, 40, 1, 8, 1)
+end
+
+function Boss.draw(b)
+  if b.invuln > 0 and (b.invuln // 3) % 2 == 1 then return end
+  local shake = 0
+  if b.mode == "windup" then shake = (b.timer // 2) % 2 * 2 - 1 end
+  local x = b.x + shake
+  local f = ENEMY_FRAMES[b.facing][math.floor(b.frame)]
+  spr(f, x - 16, b.y - 16, 14, 2, 0, 0, 2, 2)
+  -- crown
+  local cy = b.y - 17
+  rect(x - 6, cy, 13, 3, C_YELLOW)
+  for _, i in ipairs({ -6, 0, 6 }) do tri(x + i - 2, cy, x + i + 2, cy, x + i, cy - 4, C_YELLOW) end
+  pix(x, cy + 1, C_RED)
+  if b.mode == "windup" then
+    print("!", x, b.y - 29, C_DARK)
+    print("!", x - 1, b.y - 30, C_RED)
+  elseif b.mode == "volley" and b.timer > 15 then
+    circ(x, b.y + 2, (40 - b.timer) // 6, C_ORANGE)
+  elseif b.mode == "dazed" then
+    for k = 0, 2 do
+      local a = time() / 150 + k * 2.1
+      pix(x + math.cos(a) * 10, b.y - 23 + math.sin(a) * 3, C_YELLOW)
+    end
+  end
+end
+
+---------------------------------------------------------------- level start
+
 local function startLevel(n)
   levelIndex, level, ox = n, LEVELS[n], mapOffset(n)
   objects = {}
@@ -387,11 +607,10 @@ local function startLevel(n)
   player.swing, player.cooldown = 0, 0
   goblins = {}
   for _, g in ipairs(level.goblins) do
-    local e = newCharacter(g[1], g[2], DOWN, 14)
-    e.wake, e.speed, e.awake = g.wake, g.speed, false
-    e.hp, e.stun, e.pushX, e.pushY = GOBLIN_HP, 0, 0, 0
-    goblins[#goblins + 1] = e
+    goblins[#goblins + 1] = newGoblin(g[1], g[2], g.wake, g.speed)
   end
+  boss = level.boss and Boss.new(level.boss[1], level.boss[2]) or nil
+  shots = {}
   effects = {}
   walkDirty = false
   spikes = {}
@@ -435,6 +654,17 @@ local function hitGoblins()
       end
     end
   end
+  if boss and boss.invuln == 0 and boss.hitBySwing ~= player.swingId
+      and intersects(box, Boss.body(boss.x, boss.y)) then
+    boss.hitBySwing = player.swingId
+    if Boss.open(boss) then
+      Boss.hit(boss)
+    else
+      -- armored: the blade bounces off with a spark
+      effects[#effects + 1] = { x = (box[1] + box[2]) // 2, y = (box[3] + box[4]) // 2, t = 12 }
+      sfx(SFX_KEY, 70, 6, 1, 6, 0)
+    end
+  end
 end
 
 -- Z or X swings the sword. You stand still while swinging.
@@ -457,12 +687,18 @@ end
 
 local function updatePlayer()
   if updateSword() then return end
-  local moving = false
+  local moving, held = false, 0
+  for b = 0, 3 do
+    if btn(b) then held = held + 1 end
+  end
+  -- slide around corners only with a single direction held, otherwise
+  -- the slide of one key can undo the step of the other
+  local move = held == 1 and moveWithSlide or tryMove
   for b = 0, 3 do
     if btn(b) then
       local s = STEPS[b + 1]
       player.facing = b + 1
-      if moveWithSlide(player, s[1] * PLAYER_SPEED, s[2] * PLAYER_SPEED) then
+      if move(player, s[1] * PLAYER_SPEED, s[2] * PLAYER_SPEED) then
         moving = true
       end
     end
@@ -483,11 +719,7 @@ local function stepTowards(g, tx, ty)
   local moved = false
   if my ~= 0 and tryMove(g, 0, my) then moved = true end
   if mx ~= 0 and tryMove(g, mx, 0) then moved = true end
-  if math.abs(dx) > math.abs(dy) then
-    g.facing = dx > 0 and RIGHT or LEFT
-  elseif dy ~= 0 then
-    g.facing = dy > 0 and DOWN or UP
-  end
+  faceTowards(g, dx, dy)
   return moved
 end
 
@@ -545,10 +777,31 @@ local function caught()
   for _, g in ipairs(goblins) do
     if g.stun == 0 and intersects(h, hurtbox(g.x, g.y)) then return true end
   end
+  return boss ~= nil and boss.mode ~= "dazed"
+      and intersects(h, Boss.hurtbox(boss.x, boss.y))
+end
+
+local function updateShots()
+  for i = #shots, 1, -1 do
+    local s = shots[i]
+    s.x, s.y = s.x + s.vx, s.y + s.vy
+    if s.x < 0 or s.x >= 240 or s.y < 0 or s.y >= 136 or solidAt(s.x, s.y) then
+      table.remove(shots, i)
+    end
+  end
+end
+
+local function shotHit()
+  local h = hurtbox(player.x, player.y)
+  for _, s in ipairs(shots) do
+    if s.x >= h[1] - 1 and s.x <= h[2] + 1 and s.y >= h[3] - 1 and s.y <= h[4] + 1 then
+      return true
+    end
+  end
   return false
 end
 
-local function exitOpen() return doorsLeft == 0 end
+local function exitOpen() return doorsLeft == 0 and boss == nil end
 
 local function reachedExit()
   local x0 = level.exit * 8 + 4
@@ -607,10 +860,13 @@ local function drawWorld()
   -- draw characters top to bottom so overlaps look right
   local list = { player }
   for _, g in ipairs(goblins) do list[#list + 1] = g end
+  if boss then list[#list + 1] = boss end
   table.sort(list, function(a, b) return a.y < b.y end)
   for _, e in ipairs(list) do
     if e == player then
       drawCharacter(e, PLAYER_FRAMES)
+    elseif e == boss then
+      Boss.draw(e)
     elseif e.stun == 0 or (e.stun // 3) % 2 == 0 then
       drawCharacter(e, ENEMY_FRAMES)
     end
@@ -630,11 +886,17 @@ local function drawWorld()
       end
     end
   end
+  for _, s in ipairs(shots) do
+    circ(s.x, s.y, 2, C_ORANGE)
+    pix(s.x, s.y, C_YELLOW)
+  end
   for i = #effects, 1, -1 do
     local fx = effects[i]
     fx.t = fx.t + 1
-    circb(fx.x, fx.y, fx.t // 2 + 2, fx.t < 8 and C_WHITE or C_GREY)
-    circb(fx.x, fx.y, fx.t // 4, C_GREY)
+    if fx.t >= 0 then -- a negative t delays the puff
+      circb(fx.x, fx.y, fx.t // 2 + 2, fx.t < 8 and C_WHITE or C_GREY)
+      circb(fx.x, fx.y, fx.t // 4, C_GREY)
+    end
     if fx.t > 18 then table.remove(effects, i) end
   end
 end
@@ -662,7 +924,14 @@ end
 
 local function drawHud()
   local goal
-  if exitOpen() then
+  if boss then
+    goal = "Defeat the Goblin King!"
+    rect(70, 123, 100, 7, C_DARK)
+    rectb(70, 123, 100, 7, C_WHITE)
+    rect(72, 125, 96 * boss.hp // BOSS_HP, 3, C_RED)
+  elseif level.boss then
+    goal = "The king is down! Run!"
+  elseif exitOpen() then
     goal = "Reach the exit!"
   elseif player.keys > 0 then
     goal = "Open the door"
@@ -746,20 +1015,26 @@ function TIC()
     end
     refreshField()
     for _, g in ipairs(goblins) do updateGoblin(g) end
-    if caught() then
-      hurtReason = "CAUGHT!"
-      hearts = hearts - 1
-      setState("hurt")
-    elseif spikeHit() then
-      hurtReason = "OUCH! Spikes."
+    if boss then Boss.update(boss) end
+    updateShots()
+    local hurt = (caught() and "CAUGHT!") or (spikeHit() and "OUCH! Spikes.")
+      or (shotHit() and "BURNED!")
+    if hurt then
+      hurtReason = hurt
       hearts = hearts - 1
       setState("hurt")
     elseif reachedExit() then
-      setState(levelIndex < #LEVELS and "clear" or "won")
-      if state == "won" and (not bestFrames or runFrames < bestFrames) then
-        bestFrames = runFrames
-        level.newBest = true
-        saveBest()
+      if levelIndex < #LEVELS then
+        healed = hearts < MAX_HEARTS
+        if healed then hearts = hearts + 1 end
+        setState("clear")
+      else
+        setState("won")
+        if not bestFrames or runFrames < bestFrames then
+          bestFrames = runFrames
+          level.newBest = true
+          saveBest()
+        end
       end
     end
     drawScene()
@@ -786,7 +1061,7 @@ function TIC()
 
   elseif state == "clear" then
     drawScene()
-    banner("LEVEL CLEAR!", nil, C_GREEN)
+    banner("LEVEL CLEAR!", healed and "+1 heart" or nil, C_GREEN)
     if stateTimer >= 60 then
       startLevel(levelIndex + 1)
       setState("banner")
