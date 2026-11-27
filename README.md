@@ -4,7 +4,7 @@ A **2D dungeon crawler** built in **Lua** for the **TIC-80 fantasy console**, fo
 
 **[Play it in the browser](https://luangrezende.github.io/dungeon-scape-lua/)**
 
-![Dungeon Scape gameplay](docs/screenshot.png)
+![Dungeon Scape gameplay](assets/screenshot.png)
 
 ---
 
