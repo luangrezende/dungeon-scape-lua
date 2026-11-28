@@ -1,6 +1,6 @@
 -- title:  Dungeon Scape
 -- author: Luan Gomes
--- desc:   Four dungeon levels: grab the key, open the door, reach the exit
+-- desc:   Five dungeon levels: grab the key, open the door, reach the exit
 -- script: lua
 
 -- Source of truth for the cartridge code.

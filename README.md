@@ -14,7 +14,7 @@ Grab the key, open the door and reach the exit at the top of the room. You have 
 | --- | --- |
 | Arrows | Move |
 | Z or X | Swing the sword |
-| Down or Z | Start |
+| Down, Z or X | Start (title screen and level prompts) |
 
 A goblin goes down after 3 sword hits. Every hit knocks it back and stuns it for a moment.
 
@@ -54,4 +54,4 @@ It replaces the code chunk inside `game.tic` and the cartridge embedded in `inde
 
 ## License
 
-Created by Luan Gomes.
+Released under the [MIT License](LICENSE). Copyright (c) 2018 Luan Gomes.
