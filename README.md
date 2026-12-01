@@ -6,7 +6,7 @@ A small dungeon crawler for the [TIC-80](https://tic80.com) fantasy console, wri
 
 ![Dungeon Scape, level 2](assets/screenshot.png)
 
-## How to play
+## Quick start
 
 Grab the key, open the door and reach the exit at the top of the room. You have 3 hearts for the whole run. Getting caught, stepping on raised spikes or getting hit by a fireball costs one and restarts the level. Clearing a level gives one back, up to 3.
 
